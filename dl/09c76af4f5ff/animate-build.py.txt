@@ -1,0 +1,129 @@
+import json, subprocess, numpy as np
+from PIL import Image, ImageDraw, ImageFont
+W,H,FPS,DUR=1080,1920,30,15
+BG=(11,10,17); AC=(88,112,255); WH=(255,255,255); DIM=(150,152,175); CARD=(26,25,40)
+F="fonts/"
+def font(n,s): return ImageFont.truetype(F+n,s)
+caps=json.load(open("captions.json"))
+
+def ease(t): t=min(max(t,0),1); return 1-(1-t)**3
+def back(t):
+    t=min(max(t,0),1); c=1.70158; return 1+(c+1)*(t-1)**3+c*(t-1)**2
+def wrap(d,text,f,maxw):
+    lines,cur=[],""
+    for w in text.split():
+        t=(cur+" "+w).strip()
+        if d.textlength(t,font=f)<=maxw: cur=t
+        else: lines.append(cur); cur=w
+    lines.append(cur); return lines
+def fit_block(d,text,name,start,maxw,maxlines):
+    s=start
+    while s>30:
+        f=font(name,s); L=wrap(d,text,f,maxw)
+        if len(L)<=maxlines and all(d.textlength(l,font=f)<=maxw for l in L): return f,L
+        s-=2
+    raise SystemExit("cannot fit "+text)
+def ctext(d,y,t,f,fill=WH,cx=W//2,alpha=None):
+    d.text((cx,y),t,font=f,fill=fill,anchor="mt")
+
+def heading(d,num,text,a):
+    off=int((1-ease(a))*40)
+    col=tuple(int(c*ease(a)+b*(1-ease(a))) for c,b in zip(WH,BG))
+    ac=tuple(int(c*ease(a)+b*(1-ease(a))) for c,b in zip(AC,BG))
+    d.ellipse((90,170+off,190,270+off),fill=ac)
+    d.text((140,220+off),num,font=font("Inter-ExtraBold.ttf",64),fill=WH,anchor="mm")
+    f,L=fit_block(d,text,"Inter-Bold.ttf",64,W-260-90,3)
+    for i,l in enumerate(L): d.text((220,170+off+i*78),l,font=f,fill=col,anchor="lt")
+
+def scene1(d,t):
+    f,L=fit_block(d,"Rank any channel by how far each video beats its own normal","Inter-ExtraBold.ttf",96,W-180,6)
+    a=ease(t/0.8); lh=int(f.size*1.18); y0=250
+    for i,l in enumerate(L):
+        ai=ease((t-0.12*i)/0.6); off=int((1-ai)*50)
+        c=tuple(int(x*ai+b*(1-ai)) for x,b in zip(WH,BG))
+        d.text((90,y0+i*lh+off),l,font=f,fill=c,anchor="lt")
+    ty=y0+len(L)*lh+50; ta=ease((t-0.9)/0.5)
+    tf=font("Inter-SemiBold.ttf",44); txt="free · 3 steps"
+    w=d.textlength(txt,font=tf)+80; s=back((t-0.9)/0.5)
+    d.rounded_rectangle((90,ty,90+w*s,ty+90),radius=45,fill=AC if ta>0 else BG)
+    if ta>0.6: d.text((130,ty+45),txt,font=tf,fill=WH,anchor="lm")
+    # accent line
+    d.rectangle((90,y0-50,90+int(220*ease(t/0.6)),y0-40),fill=AC)
+
+def scene2(d,t):
+    heading(d,"1","Pull every video with the YouTube Data API",ease(t/0.5))
+    n=int(round(254*ease((t-0.4)/2.8)))
+    f=font("Inter-ExtraBold.ttf",300)
+    d.text((W//2,560),str(n),font=f,fill=WH,anchor="mm")
+    d.text((W//2,760),"videos pulled",font=font("Inter-Medium.ttf",56),fill=AC,anchor="mm")
+    p=ease((t-0.4)/2.8); d.rounded_rectangle((140,850,W-140,874),radius=12,fill=CARD)
+    if p>0.02: d.rounded_rectangle((140,850,140+(W-280)*p,874),radius=12,fill=AC)
+
+def scene3(d,t):
+    heading(d,"2","Compare each video to the channel median",ease(t/0.5))
+    x0,mx=90,W-180
+    lf=font("Inter-Medium.ttf",44); vf=font("Inter-Bold.ttf",56)
+    g=ease((t-0.4)/1.6)
+    d.text((x0,430),"Top video",font=lf,fill=DIM)
+    d.rounded_rectangle((x0,500,x0+max(mx*g,1),600),radius=20,fill=AC)
+    d.text((x0,625),f"{int(13945737*g):,}",font=vf,fill=WH)
+    g2=ease((t-0.4)/0.6); sw=max(mx*5216/13945737,18)*g2
+    d.text((x0,730),"Median video",font=lf,fill=DIM)
+    d.rounded_rectangle((x0,800,x0+max(sw,1),900),radius=20,fill=WH)
+    if g2>0.5: d.text((x0+sw+24,850),"5,216 median",font=font("Inter-Bold.ttf",44),fill=WH,anchor="lm")
+    pt=(t-2.0)/0.5
+    if pt>0:
+        s=max(back(pt),0.01); bf=font("Inter-ExtraBold.ttf",max(int(150*s),8))
+        tw=d.textlength("2,674x",font=bf); cy=1040; hh=95*s
+        d.rounded_rectangle((W//2-tw/2-45*s,cy-hh,W//2+tw/2+45*s,cy+hh),radius=int(55*s),fill=AC)
+        d.text((W//2,cy),"2,674x",font=bf,fill=WH,anchor="mm")
+
+def scene4(d,t):
+    heading(d,"3","Read the top 3 titles, not just the numbers",ease(t/0.5))
+    tf=font("Inter-Bold.ttf",46); sf=font("Inter-Medium.ttf",36)
+    for i in range(3):
+        a=ease((t-0.5-0.55*i)/0.6)
+        if a<=0: continue
+        x=90+int((1-a)*(W-60)); y=400+i*210
+        d.rounded_rectangle((x,y,x+W-180,y+170),radius=36,fill=CARD,outline=AC,width=3)
+        d.ellipse((x+30,y+45,x+110,y+125),fill=AC)
+        d.text((x+70,y+85),str(i+1),font=font("Inter-ExtraBold.ttf",48),fill=WH,anchor="mm")
+        d.text((x+140,y+60),f"Top title #{i+1}",font=tf,fill=WH,anchor="lm")
+        d.text((x+140,y+118),"read it, not just the views",font=sf,fill=DIM,anchor="lm")
+
+def captions(d,t):
+    idx=None
+    for i,c in enumerate(caps):
+        if c["start"]<=t: idx=i
+    if idx is None or t>caps[-1]["end"]+0.2: return
+    # group: words until sentence end or 4 words
+    s=idx
+    while s>0 and not caps[s-1]["word"][-1] in ".?!" and idx-s<3: s-=1
+    e=idx
+    while e<len(caps)-1 and not caps[e]["word"][-1] in ".?!" and e-s<3: e+=1
+    ws=[caps[k]["word"] for k in range(s,e+1)]
+    f=font("Inter-Bold.ttf",64); sp=d.textlength(" ",font=f)+14
+    widths=[d.textlength(w,font=f) for w in ws]
+    total=sum(widths)+sp*(len(ws)-1); x=(W-total)/2
+    for k,w in enumerate(ws):
+        if s+k==idx: d.rounded_rectangle((x-16,1200-60,x+widths[k]+16,1200+28),radius=18,fill=AC)
+        d.text((x,1200),w,font=f,fill=WH,anchor="ls"); x+=widths[k]+sp
+
+def frame(i):
+    t=i/FPS; im=Image.new("RGB",(W,H),BG); d=ImageDraw.Draw(im)
+    if t<4: scene1(d,t)
+    elif t<8: scene2(d,t-4)
+    elif t<12: scene3(d,t-8)
+    else: scene4(d,t-12)
+    captions(d,t)
+    return im
+
+if __name__=="__main__":
+    import sys
+    p=subprocess.Popen(["ffmpeg","-y","-loglevel","error","-f","rawvideo","-pix_fmt","rgb24","-s",f"{W}x{H}","-r",str(FPS),"-i","-",
+        "-an","-c:v","libx264","-pix_fmt","yuv420p","-crf","16","-preset","medium","-movflags","+faststart","explainer.mp4"],stdin=subprocess.PIPE)
+    for i in range(FPS*DUR):
+        p.stdin.write(frame(i).tobytes())
+        pass  # debug frame dump removed
+    p.stdin.close(); p.wait()
+# build.py as Claude Code wrote it on 30 Nov 2026 (final version, after two fix passes).
